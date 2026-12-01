@@ -192,7 +192,7 @@
         <select class="ctl" id="levelSel"><option value="">레벨 전체</option></select>
         <select class="ctl" id="expSel"><option value="">수록 전체</option></select>
         <label class="chip"><input type="checkbox" id="untrChk" style="margin:0 2px 0 0"> 미번역만</label>
-        <select class="ctl" id="langSel" title="표시 언어"><option value="ko">한국어</option><option value="ja">日本語</option></select>
+        <select class="ctl" id="langSel" title="표시 언어"><option value="ko">한국어</option><option value="ja">日本語</option><option value="en">English</option></select>
       </span>
       <button class="chip" id="themeBtn" title="테마 전환">🌓</button>
     </div>
@@ -243,12 +243,13 @@
     img.src='https://raw.githubusercontent.com/'+m[1]+'/'+m[2]+'/main/'+m[3];
   }, true);
 
-  // 빌드 스탬프. build2.js가 1795527642053를 매 빌드마다 교체한다.
+  // 빌드 스탬프. build2.js가 1796169008702를 매 빌드마다 교체한다.
   // ⚠️ 이게 없으면 브라우저가 data/t/<작품>.json을 캐시해 **번역이 갱신돼도 옛 일본어판을 계속 보여준다**.
   //    build2는 미번역 작품도 t/<key>.json을 만들므로, 번역 전에 한 번이라도 열어본 작품은
   //    캐시에 "한국어 없는 판"이 남는다. 걸프렌드(24)가 실제로 그랬다.
-  let BUILD='1795527642053';
+  let BUILD='1796169008702';
   let M=null, G=null, TITLE=null, lang=localStorage.getItem('ws_lang')||'ko';
+  if(!['ko','ja','en'].includes(lang)) lang='ko';
   let filtered=[], drawn=0;
   const CHUNK=40;
 
@@ -294,7 +295,7 @@
   for(const k in SORTS) SORTS[k]=pin(SORTS[k]);
 
   // ── 홈: 카드 검색 ──
-  // search.json은 [카드번호, 한글명, 일본어명, 작품키] 41,667건(3.3MB)이라 **처음 검색할 때만** 받는다.
+  // search.json은 [카드번호, 한글명, 일본어명, 작품키(, 영문명)] 4만여 건(수 MB)이라 **처음 검색할 때만** 받는다.
   // 홈 진입만 하고 검색을 안 하는 사용자에게 3.3MB를 물리지 않는다.
   let SEARCH=null, searchLoading=null;
   function loadSearch(){
@@ -305,8 +306,8 @@
   function cardHits(q){                        // 작품키 → 매칭 카드 수
     if(!SEARCH||!q) return null;
     const hit={};
-    for(const [no,ko,jp,key] of SEARCH){
-      if(no.toLowerCase().includes(q) || ko.toLowerCase().includes(q) || jp.toLowerCase().includes(q))
+    for(const [no,ko,jp,key,en] of SEARCH){      // en = 영문 카드명(있을 때만 5번째 열)
+      if(no.toLowerCase().includes(q) || ko.toLowerCase().includes(q) || jp.toLowerCase().includes(q) || (en&&en.toLowerCase().includes(q)))
         hit[key]=(hit[key]||0)+1;
     }
     return hit;
@@ -393,6 +394,7 @@
     $('#loading').hidden=false; $('#titles').hidden=true; $('#empty').hidden=true; $('#brandTabs').hidden=true;
     const r=await fetch('data/t/'+key+'.json?v='+BUILD);
     TITLE=await r.json();
+    if(lang==='en') await loadEn();
     $('#loading').hidden=true;
 
     $('#hTitle').textContent=TITLE.ko;
@@ -447,14 +449,36 @@
       '<span>번역 <b>'+M.meta.totalTr.toLocaleString()+'</b>/'+M.meta.totalGroups.toLocaleString()+'</span>';
   }
 
+  // ── 표시 언어 (한/일/영) ──
+  // 일본어 = 원문. 한국어·영어는 그 언어가 없으면 원문으로 폴백한다.
+  // 영문은 일판 ws(공식 영문 또는 생성 번역)와 영문판(en.ws-tcg 공식 원문)에만 있다 — 로제·블라우·중문판은 원문.
+  // 작품 JSON과 별도 파일(data/t/en/<key>.json, base → [이름, 효과, 특징[], 공식?])이라 **English를 고를 때만** 받아
+  // 그룹에 ne/te/fe/eo로 붙인다. 한국어 사용자에게 영문 용량을 물리지 않는다.
+  async function loadEn(){
+    if(!TITLE || TITLE.enDone) return;
+    const key=TITLE.key, t=M.titles.find(t=>t.key===key);
+    if(!t||!t.en){ TITLE.enDone=true; return; }
+    try{
+      const m=await (await fetch('data/t/en/'+key+'.json?v='+BUILD)).json();
+      if(!TITLE||TITLE.key!==key) return;              // 받는 사이 다른 작품으로 옮겼다
+      for(const g of TITLE.groups){ const e=m[g.b]; if(e){ g.ne=e[0]; g.te=e[1]; g.fe=e[2]; if(e[3]) g.eo=1; } }
+      TITLE.enDone=true;
+    }catch(e){ /* 못 받으면 원문 폴백 — 다음에 다시 시도 */ }
+  }
+  const hasEn=g=> g.ne!=null;
+  const dispName=g=> lang==='ja' ? g.nj : lang==='en' ? (g.ne||g.nj) : (g.nk||g.nj);
+  const dispText=g=> lang==='ja' ? g.tj : lang==='en' ? (hasEn(g)?g.te:g.tj) : (g.tk||g.tj);
+  const dispFeats=g=> lang==='ja' ? g.fj : lang==='en' ? (hasEn(g)?g.fe:g.fj) : (g.fk&&g.fk.length?g.fk:g.fj);
+
   // ── 카드 렌더 (화면에 들어오는 만큼만) ──
   function cardEl(g){
     const el=document.createElement('article'); el.className='card';
     const rep=g.v.find(v=>v.b)||g.v[0];
-    const ja=lang==='ja';                              // 표시 언어(한/일). 일본어면 원문, 아니면 한글(없으면 원문 폴백)
-    const name=ja?g.nj:(g.nk||g.nj);
-    const untr=(ja||g.nk)?'':'<span class="untr">미번역</span>';   // 「미번역」은 한글 기준 상태 → 일본어 보기에선 숨긴다
-    const feats=(ja?g.fj:(g.fk&&g.fk.length?g.fk:g.fj)).map(f=>'<span class="feat">'+esc(f)+'</span>').join('');
+    const name=dispName(g);
+    // 「미번역」은 고른 언어 기준 상태 → 일본어(원문) 보기에선 숨긴다
+    const untr= lang==='en' ? (hasEn(g)?'':'<span class="untr" title="영문 데이터가 없어 원문을 표시합니다">영문 없음</span>')
+              : (lang==='ja'||g.nk) ? '' : '<span class="untr">미번역</span>';
+    const feats=(dispFeats(g)||[]).map(f=>'<span class="feat">'+esc(f)+'</span>').join('');
     const p=[];
     if(g.c) p.push('<span class="kv">'+iconHtml(g.c)+esc((G.icons[g.c]||{}).ko||'')+'</span>');
     p.push('<span class="kind-tag">'+esc(g.k)+'</span>');
@@ -468,10 +492,11 @@
     el.innerHTML='<div class="card-top">'+
       '<div class="thumb"><img'+(rep.l?' class="land"':'')+' loading="lazy" src="'+imgUrl(rep.i,'t')+'" alt="'+esc(name)+'"></div>'+
       '<div class="info"><div class="name">'+esc(name)+untr+
-        '<div class="base-no">'+esc(g.b)+' · '+g.v.length+'종</div></div>'+
+        '<div class="base-no">'+esc(g.b)+' · '+g.v.length+'종'+
+          (lang==='en'&&hasEn(g)?' · '+(g.eo?'공식 영문':'비공식 번역'):'')+'</div></div>'+
         '<div class="statline">'+p.join('')+'</div>'+
         (feats?'<div class="features">'+feats+'</div>':'')+
-        '<div class="text">'+renderText(ja?g.tj:(g.tk||g.tj))+'</div>'+
+        '<div class="text">'+renderText(dispText(g))+'</div>'+
       '</div></div>'+
       '<div class="variants">'+g.v.map((v,i)=>
         '<button class="var'+(v.b?' base':'')+'" data-vi="'+i+'">'+
@@ -501,9 +526,9 @@
       if(kind && g.k!==kind) return false;
       if(level && g.lv!==level) return false;
       if(exp && String(g.s)!==exp) return false;
-      if(untr && g.nk) return false;
+      if(untr && (lang==='en' ? hasEn(g) : g.nk)) return false;   // 영어 보기에선 영문 없는 카드만
       if(q){
-        const hay=((g.nk||'')+' '+g.nj+' '+(g.kn||'')+' '+g.b+' '+(g.tk||'')+' '+(g.tj||'')+' '+g.v.map(v=>v.n).join(' ')).toLowerCase();
+        const hay=((g.nk||'')+' '+g.nj+' '+(g.ne||'')+' '+(g.kn||'')+' '+g.b+' '+(g.tk||'')+' '+(g.tj||'')+' '+(g.te||'')+' '+g.v.map(v=>v.n).join(' ')).toLowerCase();
         if(!hay.includes(q)) return false;
       }
       return true;
@@ -524,7 +549,7 @@
     const v=lbG.v[lbI];
     const li=$('#lbImg'); delete li.dataset.fb;   // 같은 img 재사용 → 카드마다 대체 경로 1회 허용
     li.src=imgUrl(v.i,'f');
-    $('#lbCap').innerHTML='<span class="r">'+esc(v.r)+'</span> '+esc(v.rk)+' · '+esc(v.n)+' · '+esc(lbG.nk||lbG.nj)+
+    $('#lbCap').innerHTML='<span class="r">'+esc(v.r)+'</span> '+esc(v.rk)+' · '+esc(v.n)+' · '+esc(dispName(lbG))+
       ' <span style="opacity:.6">('+(lbI+1)+'/'+lbG.v.length+')</span>';
   }
   const step=d=>{ if(lbG){ lbI=(lbI+d+lbG.v.length)%lbG.v.length; showLB(); } };
@@ -549,7 +574,11 @@
   });
   $('#sortSel').addEventListener('change', ()=>{ if(!TITLE) renderTitles(); });
   ['#kindSel','#levelSel','#expSel','#untrChk'].forEach(s=>$(s).addEventListener('change',apply));
-  $('#langSel').addEventListener('change',e=>{ lang=e.target.value; localStorage.setItem('ws_lang',lang); apply(); });
+  $('#langSel').addEventListener('change',async e=>{
+    lang=e.target.value; localStorage.setItem('ws_lang',lang);
+    if(lang==='en') await loadEn();
+    apply();
+  });
   $('#backBtn').onclick=()=>{ location.hash=''; };   // 라우터가 홈으로 돌린다
   $('#hTitle').onclick=()=>{ if(TITLE) location.hash=''; };
   $('#langSel').value=lang;                            // 저장된 표시 언어 복원
